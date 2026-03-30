@@ -521,7 +521,7 @@ class DPPApp(ctk.CTk, Siafe):
             # 2. Seleção de Dados
             with sqlite3.connect(self.DBPath) as con:
                 if "Guia de Recolhimento" in self.opcao_selecionada:
-                    df = pd.read_sql_query("SELECT * FROM contabilizacoes WHERE num_documento IS NULL AND tipo_id IN (1)", con)
+                    df = pd.read_sql_query("SELECT * FROM contabilizacoes WHERE num_documento IS NULL AND tipo_id IN (1, 2)", con)
                     dict_map = self.dict_map_gr
                     metodo_siafe = self.siafe.gerar_documento
                     documento = self.siafe.gerar_GR
@@ -601,7 +601,7 @@ class DPPApp(ctk.CTk, Siafe):
         para uso dinâmico durante a execução.
         """
         
-        self.dictGR = {
+        self.dictGR108 = {
             "ExtraOrcamentario": True,  
             "TipoDocumento": "Extra-orçamentário",
             "UG": "999900", 
@@ -619,8 +619,28 @@ class DPPApp(ctk.CTk, Siafe):
             "TipoCredor": "CG",
             "Credor": "CG0005038",
             }
+        
+        self.dictGR140 = {
+            "ExtraOrcamentario": False,  
+            "TipoDocumento": "Orçamentário",
+            "UG": "999900", 
+            "DomicilioBancario": "0000000140",
+            "DomicilioBancarioCompleto": "237 - 6898 - 0000000140",
+            "IEF": "1 - Recursos do Exercício Corrente", 
+            "Fonte": "501 - Outros Recursos não Vinculados",
+            "FonteRJ": "101 - Outros Recursos não Vinculados - Ordinários Não Provenientes de Impostos-Tesouro", 
+            "TipoDetalhamentoFonte": "0 - Sem Detalhamento", 
+            "DetalhamentoFonte": "000000 - Sem detalhamento - (501.101)",
+            "Convenio": "000000 - Convênio não identificado", 
+            "TipoPatrimonial": "Dívidas Assumidas pelo Tesouro", 
+            "ItemPatrimonial": "5688 - Indenização Relativa à Amortização da Dívida Interna", 
+            "OperacaoPatrimonial": "6304 - Receita com baixa do ativo da divida assumida", 
+            "NaturezaReceita": "8311071101 - Receita Intraorçamentária - Amortização de Financiamentos em Geral - Principal",
+            "TipoCredor": "PJ",
+            "Credor": "33525221000132",
+            }
 
-        self.dict_map_gr = {1: self.dictGR}
+        self.dict_map_gr = {1: self.dictGR108, 2: self.dictGR140}
 
     def encerrar_app(self):
         """
