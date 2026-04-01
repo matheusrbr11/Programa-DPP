@@ -576,10 +576,12 @@ class DPPApp(ctk.CTk, Siafe):
             if self.stop_event: return
             self.log(f"Ocorreu um erro inesperado.")
             self.after(0, self.messagebox_error, "Erro", f"Ocorreu um erro inesperado: {e}")
-        
-        finally:
+            
+        else:
             if self.stop_event: return
             self.log("Fechando navegador...")
+        
+        finally:
             if not df.empty:
                 self.siafe.fechar_driver()
             self.after(0, self._finalizar_interface_ui, self.label.get())
