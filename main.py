@@ -623,6 +623,7 @@ class DPPApp(ctk.CTk, Siafe):
             }
         
         self.dictGR140 = {
+            "140Credor": True,
             "ExtraOrcamentario": False,  
             "TipoDocumento": "Orçamentário",
             "UG": "999900", 
