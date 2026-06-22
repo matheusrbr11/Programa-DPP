@@ -193,13 +193,10 @@ def carregar_no_banco_de_dados(df_novos):
         for index, row in df_final.iterrows():
             tipo_id_atual = int(row['tipo_id'])
 
-            cursor.execute(
-                '''
-                INSERT INTO contabilizacoes (data, valor, observacao, num_documento, tipo_id, usuario, data_hora, tempo_contab)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ''',
-                [row['data'], row['valor'], row['observacao'], None, tipo_id_atual, user, data_hora, None]
-            )
+            cursor.execute('''
+                INSERT INTO contabilizacoes (data, valor, observacao, num_documento, tipo_id, usuario_inclusao, data_hora_inclusao)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            ''', [row['data'], row['valor'], row['observacao'], None, tipo_id_atual, user, data_hora])
             insercoes_feitas += 1
 
         con.commit()
