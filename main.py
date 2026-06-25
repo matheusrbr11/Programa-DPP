@@ -1,19 +1,24 @@
 from selenium.common.exceptions import NoSuchElementException, SessionNotCreatedException, InvalidSessionIdException
 import customtkinter as ctk
+from pathlib import Path
 import pandas as pd
 import subprocess
 import threading
+import logging
 import sqlite3
 import os
 
 from eop_ui import AppConfig, BaseApp
-from jupiter import Siafe
+from jupiter import configurar_log, Siafe
+import dicts
+
+logger = logging.getLogger("jupiter.DPP")
 
 class DPPApp(BaseApp):
     def __init__(self):
         cfg = AppConfig(
             app_name="Programa DPP",
-            app_version="1.1.0",
+            app_version="1.2.0",
             login_subtitle="⚠️ Faça Login com os dados do Siafe-Rio2. ⚠️",
             login_user_label="Usuário (CPF):",
             user_max_length=11,
@@ -29,8 +34,6 @@ class DPPApp(BaseApp):
         self.siafe = Siafe()
         self.stop_event = False
         self.opcao_selecionada = None
-
-        self._inicializar_dicionarios()
         
         self.show_login_frame(on_success=lambda u, s: self.show_config_frame())
 
@@ -132,54 +135,54 @@ class DPPApp(BaseApp):
             valor_barra = self.registros_processados / self.total_registros   
             self.update_progress(valor_barra)
             
-        except Exception as e:
-            self.log(f"Erro ao atualizar banco ID {IndentationError}: {e}")
+        except Exception:
+            logger.error(f"Erro ao atualizar banco ID {id}.", exc_info=True)
 
     def execucao(self):
         """Lógica central de automação executada em uma Thread separada."""
         try:
-            self.log("Verificando banco de dados...")
+            logger.info("Verificando banco de dados.")
             if not self.DBPath.exists():
-                self.log("ERRO: Banco de dados não encontrado.")
+                logger.error("Banco de dados não encontrado.", exc_info=True)
                 return
 
             with sqlite3.connect(self.DBPath) as con:
                 if "Guia de Recolhimento" in self.opcao_selecionada:
                     df = pd.read_sql_query("SELECT * FROM contabilizacoes WHERE num_documento IS NULL AND tipo_id IN (1, 2)", con)
-                    dict_map = self.dict_map_gr
+                    dict_map = dicts.dict_map_gr
                     metodo_siafe = self.siafe.gerar_documento
                     documento = self.siafe.gerar_GR
                     tipo_doc = "Guia de Recolhimento"
                 else:
-                    self.log("Opção inválida.")
+                    logger.warning("Opção inválida.")
                     return
 
             if df.empty:
-                self.log(f"Nenhum lançamento pendente encontrado para {tipo_doc}.")
+                logger.warning(f"Nenhum lançamento pendente encontrado para {tipo_doc}.")
                 self.finalize_progress("Processado... (100%)", "Aviso", "Não há lançamentos pendentes para processar.", "info")
                 self.stop_event = True
                 return
 
-            self.log(f"{len(df)} registros encontrados.")
+            logger.info(f"{len(df)} registros encontrados.")
             self.total_registros = len(df)
             self.registros_processados = 0
             
             self.reset_progress()
 
             self.siafe.abrir_driver(tempo_wait=30)
-            self.log("Iniciando navegador...")
+            logger.info("Iniciando navegador.")
             
             if self.stop_event: return
 
-            self.log("Iniciando Contabilização...")
+            logger.info("Iniciando Contabilização.")
             if self.siafe.logar_siafe(self.siafeVersao, self._usuario, self._senha):
                 sucesso = metodo_siafe(documento, df, dict_map, callback_sucesso=self.atualizar_banco)
 
                 if sucesso:
-                    self.log(">>> Processo concluído com Sucesso! <<<")
+                    logger.info(">>> Processo concluído com Sucesso! <<<")
                     self.finalize_progress("Processado... (100%)", "Sucesso", f"{tipo_doc} contabilizadas com sucesso!", "info")
             else:
-                self.log("Falha no login. Verifique suas credenciais.")
+                logger.warning("Falha no login. Verifique suas credenciais.")
                 self.stop_event = True
                 self.siafe.fechar_driver()
                 
@@ -189,27 +192,27 @@ class DPPApp(BaseApp):
                 self.after(0, fechar_e_voltar)
                 return
 
-        except (NoSuchElementException, SessionNotCreatedException, InvalidSessionIdException) as e:
+        except (NoSuchElementException, SessionNotCreatedException, InvalidSessionIdException):
             if self.stop_event: return
-            self.log("Ocorreu um erro crítico com o navegador.\nPor favor, reinicie o programa.")
-            raise e
+            logger.error("Ocorreu um erro crítico com o navegador.\nPor favor, reinicie o programa.", exc_info=True)
+            return
 
-        except Exception as e:
+        except Exception:
             if self.stop_event: return
-            self.log("Ocorreu um erro inesperado.")
-            self.messagebox_error("Erro", f"Ocorreu um erro inesperado: {e}")
+            logger.error("Ocorreu um erro inesperado.", exc_info=True)
+            self.messagebox_error("Erro", "Ocorreu um erro inesperado.")
             
         finally:
             self.after(0, self.mostrar_pendentes_popup)
             if not self.stop_event:
-                self.log("Fechando navegador...")
+                logger.info("Fechando navegador.")
             try:
                 if hasattr(self, 'siafe') and self.siafe.driver:
                     self.siafe.fechar_driver()
             except: pass
                 
-            self.after(1500, self.show_config_frame)
-            self.log("Programa encerrado. Retornando ao menu principal...")
+            self.after(5000, self.show_config_frame)
+            logger.info("Programa encerrado. Retornando ao menu principal.")
 
     # =========================================================================
     # POPUP: CONTABILIZAÇÕES PENDENTES
@@ -221,8 +224,8 @@ class DPPApp(BaseApp):
                 df_pend = pd.read_sql_query(
                     "SELECT data, observacao, valor FROM contabilizacoes WHERE num_documento IS NULL", con
                 )
-        except Exception as e:
-            self.log(f"Erro ao buscar lançamentos pendentes: {e}")
+        except Exception:
+            logger.error(f"Erro ao buscar lançamentos pendentes.", exc_info=True)
             return
 
         if df_pend.empty:
@@ -389,37 +392,12 @@ class DPPApp(BaseApp):
         if self.cfg.icon_path.exists():
             popup.after(100, lambda: popup.iconbitmap(str(self.cfg.icon_path)))
 
-    # =========================================================================
-    # DADOS ESTRUTURAIS (DICIONÁRIOS)
-    # =========================================================================
-    def _inicializar_dicionarios(self):
-        self.dictGR108 = {
-            "ExtraOrcamentario": True, "TipoDocumento": "Extra-orçamentário", "UG": "999900", 
-            "DomicilioBancario": "0000000108", "DomicilioBancarioCompleto": "237 - 6898 - 0000000108",
-            "IEF": "1 - Recursos do Exercício Corrente", "Fonte": "862 - Recursos de Depósitos de Terceiros",
-            "FonteRJ": "081 - Recursos Não Orçamentários - Depósitos de Diversas Origens", 
-            "TipoDetalhamentoFonte": "0 - Sem Detalhamento", "Convenio": "000000 - Convênio não identificado", 
-            "TipoPatrimonial": "Valores Restituíveis (Cauções e Outros)", "ItemPatrimonial": "5174 - VENCIMENTOS E SALARIOS NAO RECLAMADOS", 
-            "OperacaoPatrimonial": "233 - Depósito", "Ano": "2026", "TipoCredor": "CG", "Credor": "CG0005038",
-            }
-        
-        self.dictGR140 = {
-            "ExtraOrcamentario": False, "TipoDocumento": "Orçamentário", "UG": "999900", 
-            "DomicilioBancario": "0000000140", "DomicilioBancarioCompleto": "237 - 6898 - 0000000140",
-            "IEF": "1 - Recursos do Exercício Corrente", "Fonte": "501 - Outros Recursos não Vinculados",
-            "FonteRJ": "101 - Outros Recursos não Vinculados - Ordinários Não Provenientes de Impostos-Tesouro", 
-            "TipoDetalhamentoFonte": "0 - Sem Detalhamento", "DetalhamentoFonte": "000000 - Sem detalhamento - (501.101)",
-            "Convenio": "000000 - Convênio não identificado", "TipoPatrimonial": "Dívidas Assumidas pelo Tesouro", 
-            "ItemPatrimonial": "5688 - Indenização Relativa à Amortização da Dívida Interna", 
-            "OperacaoPatrimonial": "6304 - Receita com baixa do ativo da divida assumida", 
-            "NaturezaReceita": "8311071101 - Receita Intraorçamentária - Amortização de Financiamentos em Geral - Principal",
-            "TipoCredor": "PJ", "Credor": "33525221000132",
-            }
-
-        self.dict_map_gr = {1: self.dictGR108, 2: self.dictGR140}
-
-
 if __name__ == "__main__":
     app = DPPApp()
+    
+    pasta_erros = Path(__file__).parent / "logs"
+    pasta_geral = fr"\\cifs-zone1\tesouro\Programas da SUPCONC\logs\Programa DPP"
+    caminho_geral, caminho_erros = configurar_log("Programa DPP", pasta_geral, pasta_erros, callback_interface=app.log)
+    
     app.protocol("WM_DELETE_WINDOW", lambda: app.safe_exit(app.limpar_recursos))
     app.mainloop()
