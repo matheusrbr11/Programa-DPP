@@ -273,7 +273,7 @@ class DPPApp(BaseApp):
             self.messagebox_error("Erro", "Ocorreu um erro inesperado.")
             
         finally:
-            self.after(0, self.mostrar_pendentes_popup("Programa Minerva", [1, 2], pagina_inicial="pendentes"))
+            self.after(0, self.mostrar_pendentes_popup("Programa DPP", [1, 2]))
             if not self.stop_event:
                 logger.info("Fechando navegador.")
             try:
@@ -287,11 +287,11 @@ class DPPApp(BaseApp):
     # =========================================================================
     # POPUP: CONTABILIZAÇÕES PENDENTES
     # =========================================================================
-    def mostrar_pendentes_popup(self, programa_nome, tipo_ids, pagina_inicial):
+    def mostrar_pendentes_popup(self, programa_nome, tipo_ids):
 
         # constrói e exibe o popup de consulta ao banco (código em tela_db.py)
         # programa_nome/tipo_ids definem a visão inicial (contabilizados do programa atual)
-        construir_tela_db(self, programa_nome, tipo_ids, pagina_inicial=pagina_inicial)
+        construir_tela_db(self, programa_nome, tipo_ids)
 
 if __name__ == "__main__":
     app = DPPApp()
