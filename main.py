@@ -75,7 +75,7 @@ class DPPApp(BaseApp):
         total = len(self.erros_acumulados)
         # monta o corpo da mensagem linha a linha
         linhas = [
-            "Resumo de erros — Programa Minerva",
+            "Resumo de erros — Programa DPP",
             f"Usuário: {os.getlogin()}",
             f"Total de erros na sessão: {total}",
         ]
@@ -86,7 +86,7 @@ class DPPApp(BaseApp):
             if err["traceback"]:
                 linhas.append(err["traceback"].strip())
         mensagem = "\n".join(linhas)
-        titulo = f"[Minerva] {total} erro(s) na execução"
+        titulo = f"[DPP] {total} erro(s) na execução"
 
         try:
             # manda por e-mail e/ou teams, conforme o que estiver configurado
