@@ -1,0 +1,6 @@
+customtkinter==6.0.0
+selenium==4.46.0
+pandas==3.0.3
+xlrd==2.0.2
+TesouroEOP-UI==1.0.3
+jupiter-subtes==1.1.7
