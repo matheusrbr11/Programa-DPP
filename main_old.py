@@ -7,7 +7,6 @@ import threading
 import traceback
 import logging
 import sqlite3
-import copy
 import json
 import os
 
@@ -51,23 +50,22 @@ class DPPApp(BaseApp):
             user_exact_length=True    # Habilita o botão apenas com exatos 11 dígitos
         )
         super().__init__(cfg)
-
-        self.siafeVersao = 2   # 1 = Prod | 2 = Beta
+        
+        self.siafeVersao = 1
         self.DBPath = self.cfg.base_path / "base de dados" / "DPP.db"
         self.ExtratoPath = self.cfg.base_path / "extrato.py"
 
         self.siafe = Siafe()             # controla o navegador/sessão do siafe
         self.stop_event = False          # vira True quando o usuário cancela a rotina
         self.opcao_selecionada = None    # tipo de contabilização escolhido no combo
-        self.retorno_automatico = True   # se True, volta sozinho pra tela anterior ao terminar
-
+        
         self.graph = None                # GraphAPI; definido em __main__ após configurar_log
         self.dev_emails = []             # destinatários do e-mail de erro
         self.teams_webhook = None        # webhook do Teams (opcional)
         self.erros_acumulados = []       # falhas críticas da sessão; resumo enviado ao fechar
-
+        
         self.show_login_frame(on_success=lambda u, s: self.show_config_frame())
-
+        
     def _enviar_resumo_erros(self):
         """Envia, uma única vez ao fechar, um resumo dos erros da sessão por e-mail e/ou Teams."""
         # sem graph configurado ou sem erros, não há o que enviar
@@ -110,12 +108,12 @@ class DPPApp(BaseApp):
     def cancelar_e_voltar(self):
         """Cancela a execução e retorna ao menu de configuração"""
         self.stop_event = True
-        try:
-            if self.siafe.driver:
+        try: 
+            if self.siafe.driver: 
                 self.siafe.fechar_driver()
         except: pass
         self.show_config_frame()
-
+        
     def limpar_recursos(self):
         """Hook para encerramento limpo da aplicação (botão fechar)"""
         self.stop_event = True
@@ -138,14 +136,14 @@ class DPPApp(BaseApp):
 
         # --- ÁREA 1: ATUALIZAÇÃO DE BASE (ETL) ---
         frame_etl = self.make_section_frame()
-
+        
         self.btn_etl = self.make_primary_button(
-            frame_etl,
-            text="PROCESSAR EXTRATO",
+            frame_etl, 
+            text="PROCESSAR EXTRATO", 
             command=self.iniciar_extrato_thread
         )
         self.btn_etl.pack(pady=5)
-
+        
         self.make_primary_button(
             frame_etl, text="BANCO DE DADOS",
             command=lambda: self.mostrar_pendentes_popup("Programa DPP", [1, 2])
@@ -153,22 +151,22 @@ class DPPApp(BaseApp):
 
         # --- ÁREA 2: CONTABILIZAÇÃO (SIAFE) ---
         frame_contab = self.make_section_frame()
-
+        
         ctk.CTkLabel(frame_contab, text="Tipo de Contabilização:", font=self.font_bold).pack(pady=(5, 5))
         self.combo_opcoes = ctk.CTkComboBox(
-            frame_contab, values=["Guia de Recolhimento"],
+            frame_contab, values=["Guia de Recolhimento"], 
             width=250, height=35, command=self.validar_selecao
         )
         self.combo_opcoes.set("Selecione uma opção")
         self.combo_opcoes.pack(pady=5)
 
         self.btn_contab = self.make_success_button(
-            frame_contab,
-            text="CONTABILIZAR",
+            frame_contab, 
+            text="CONTABILIZAR", 
             command=self.iniciar_execucao
         )
         self.btn_contab.pack(pady=20)
-
+        
         self.btn_contab.configure(state="disabled", fg_color=self.cfg.color_disabled)
         self._add_footer()
 
@@ -178,7 +176,7 @@ class DPPApp(BaseApp):
             self.opcao_selecionada = choice
         else:
             self.btn_contab.configure(state="disabled", fg_color=self.cfg.color_disabled)
-
+            
     def iniciar_extrato_thread(self):
         self.btn_etl.configure(state="disabled")
         threading.Thread(target=self.executar_extrato, daemon=True).start()
@@ -202,11 +200,11 @@ class DPPApp(BaseApp):
                 query = '''UPDATE contabilizacoes SET num_documento = ?, usuario_contab = ?, data_hora_contab = ?, tempo_contab = ? WHERE id = ?'''
                 cursor.execute(query, (num_documento, os.getlogin(), str(pd.Timestamp.now()), tempo_contab, id))
                 con.commit()
-
+                
             self.registros_processados += 1
-            valor_barra = self.registros_processados / self.total_registros
+            valor_barra = self.registros_processados / self.total_registros   
             self.update_progress(valor_barra)
-
+            
         except Exception:
             logger.error(f"Erro ao atualizar banco ID {id}.", exc_info=True)
 
@@ -221,8 +219,9 @@ class DPPApp(BaseApp):
             with sqlite3.connect(self.DBPath) as con:
                 if "Guia de Recolhimento" in self.opcao_selecionada:
                     df = pd.read_sql_query("SELECT * FROM contabilizacoes WHERE num_documento IS NULL AND tipo_id IN (1, 2)", con)
-                    dict_map = dicts.dict_map_gr_API
-                    documento = self.siafe.gerar_GR_API
+                    dict_map = dicts.dict_map_gr
+                    metodo_siafe = self.siafe.gerar_documento
+                    documento = self.siafe.gerar_GR
                     tipo_doc = "Guia de Recolhimento"
                 else:
                     logger.warning("Opção inválida.")
@@ -237,39 +236,31 @@ class DPPApp(BaseApp):
             logger.info(f"{len(df)} registros encontrados.")
             self.total_registros = len(df)
             self.registros_processados = 0
-
+            
             self.reset_progress()
 
-            # login via API (sem abrir navegador)
-            logado = self.siafe.logar_siafe_API(self.siafeVersao, self._usuario, self._senha)
+            self.siafe.abrir_driver(tempo_wait=30)
+            logger.info("Iniciando navegador.")
+            
+            if self.stop_event: return
 
-            if not logado:
+            logger.info("Iniciando Contabilização.")
+            if self.siafe.logar_siafe(self.siafeVersao, self._usuario, self._senha):
+                sucesso = metodo_siafe(documento, df, dict_map, callback_sucesso=self.atualizar_banco)
+
+                if sucesso:
+                    logger.info(">>> Processo concluído com Sucesso! <<<")
+                    self.finalize_progress("Processado... (100%)", "Sucesso", f"{tipo_doc} contabilizadas com sucesso!", "info")
+            else:
                 logger.warning("Falha no login. Verifique suas credenciais.")
                 self.stop_event = True
-                self.retorno_automatico = False
-                if hasattr(self, 'siafe') and self.siafe.driver:
-                    self.siafe.fechar_driver()
-
+                self.siafe.fechar_driver()
+                
                 def fechar_e_voltar():
                     self.finalize_progress(label="Falha no Login")
-                    self._usuario = ""
-                    self._senha = ""
                     self.show_login_frame(on_success=lambda u, s: self.show_config_frame())
                 self.after(0, fechar_e_voltar)
                 return
-
-            logger.info("Iniciando Contabilização.")
-            # deepcopy pra cada rodada não sujar o dicionário original
-            sucesso = self.siafe.gerar_documento(
-                funcao=documento,
-                df=df,
-                dict_map=copy.deepcopy(dict_map),
-                callback_sucesso=self.atualizar_banco
-            )
-
-            if sucesso:
-                logger.info(">>> Processo concluído com Sucesso! <<<")
-                self.finalize_progress("Processado... (100%)", "Sucesso", f"{tipo_doc} contabilizadas com sucesso!", "info")
 
         except (NoSuchElementException, SessionNotCreatedException, InvalidSessionIdException):
             if self.stop_event: return
@@ -280,7 +271,7 @@ class DPPApp(BaseApp):
             if self.stop_event: return
             logger.error("Ocorreu um erro inesperado.", exc_info=True)
             self.messagebox_error("Erro", "Ocorreu um erro inesperado.")
-
+            
         finally:
             self.after(0, self.mostrar_pendentes_popup("Programa DPP", [1, 2]))
             if not self.stop_event:
@@ -289,10 +280,9 @@ class DPPApp(BaseApp):
                 if hasattr(self, 'siafe') and self.siafe.driver:
                     self.siafe.fechar_driver()
             except: pass
-
-            if self.retorno_automatico:
-                self.after(5000, self.show_config_frame)
-                logger.info("Programa encerrado. Retornando ao menu principal.")
+                
+            self.after(5000, self.show_config_frame)
+            logger.info("Programa encerrado. Retornando ao menu principal.")
 
     # =========================================================================
     # POPUP: CONTABILIZAÇÕES PENDENTES
@@ -305,11 +295,11 @@ class DPPApp(BaseApp):
 
 if __name__ == "__main__":
     app = DPPApp()
-
+    
     pasta_erros = Path(__file__).parent / "logs"
     pasta_geral = fr"\\cifs-zone1\tesouro\Programas da SUPCONC\logs\Programa DPP"
     caminho_geral, caminho_erros = configurar_log("Programa DPP", pasta_geral, pasta_erros, callback_interface=app.log)
-
+    
     # Coleta automática de todo logger.error() (do app e da biblioteca) para o resumo enviado ao fechar
     logging.getLogger("jupiter").addHandler(ColetorErros(app.erros_acumulados))
 
