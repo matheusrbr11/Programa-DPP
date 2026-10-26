@@ -215,7 +215,9 @@ def main():
     Fluxo de Execução:
     1. Abre uma janela de diálogo para seleção da pasta onde estão os extratos.
     2. Busca automaticamente os arquivos das contas 10-8 e 14-0 pelo identificador no nome.
-    3. Processa os dois extratos e concatena os resultados em um único DataFrame.
+    3. Processa os extratos encontrados e concatena os resultados em um único DataFrame.
+       Se apenas um dos extratos existir, processa esse e avisa que o outro não foi encontrado
+       (só há erro se nenhum dos dois for encontrado).
     4. Chama `carregar_no_banco_de_dados` para persistência.
     5. Exibe uma única mensagem de sucesso, aviso ou erro ao usuário via `messagebox`.
     """
@@ -253,32 +255,40 @@ def main():
         arquivos_108 = list(pasta.glob("*10-8*.xls"))
         arquivos_140 = list(pasta.glob("*14-0*.xls"))
 
-        if not arquivos_108:
-            messagebox.showerror("Erro", "Extrato da 10-8 não foi encontrado na pasta selecionada.")
+        if not arquivos_108 and not arquivos_140:
+            messagebox.showerror("Erro", "Nenhum extrato foi encontrado na pasta selecionada.")
             return
 
-        if not arquivos_140:
-            messagebox.showerror("Erro", "Extrato da 14-0 não foi encontrado na pasta selecionada.")
-            return
+        avisos = []
+        dataframes = []
 
-        df_108 = processar_arquivo_xls(arquivos_108[0], "ESTORNO DE LANCAMENTO",  1)
-        df_140 = processar_arquivo_xls(arquivos_140[0], "LIQUIDACAO DE COBRANCA", 2)
+        if arquivos_108:
+            dataframes.append(processar_arquivo_xls(arquivos_108[0], "ESTORNO DE LANCAMENTO", 1))
+        else:
+            avisos.append("Extrato da 10-8 não foi encontrado na pasta selecionada.")
 
-        df_processado = pd.concat([df_108, df_140], ignore_index=True)
+        if arquivos_140:
+            dataframes.append(processar_arquivo_xls(arquivos_140[0], "LIQUIDACAO DE COBRANCA", 2))
+        else:
+            avisos.append("Extrato da 14-0 não foi encontrado na pasta selecionada.")
+
+        texto_avisos = ("\n\nAtenção:\n" + "\n".join(avisos)) if avisos else ""
+
+        df_processado = pd.concat(dataframes, ignore_index=True)
 
         if df_processado.empty:
-            messagebox.showinfo("Info", "Nenhum lançamento novo encontrado ou arquivos vazios.")
+            messagebox.showinfo("Info", "Nenhum lançamento novo encontrado ou arquivos vazios." + texto_avisos)
             return
 
         qtd_inserida = carregar_no_banco_de_dados(df_processado)
 
         if qtd_inserida == 0:
-            messagebox.showinfo("Info", "Todos os documentos dos extratos já foram processados anteriormente.")
+            messagebox.showinfo("Info", "Todos os documentos dos extratos já foram processados anteriormente." + texto_avisos)
         else:
             messagebox.showinfo(
                 "Sucesso",
                 f"Documentos processados com sucesso!\n"
-                f"Novos lançamentos inseridos: {qtd_inserida}"
+                f"Novos lançamentos inseridos: {qtd_inserida}" + texto_avisos
             )
 
     except Exception as e:
