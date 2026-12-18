@@ -64,6 +64,7 @@ class DPPApp(BaseApp):
         self.retorno_automatico = True   # se True, volta sozinho pra tela anterior ao terminar
         self._falhas_gravacao = []       # (id, num_documento) gerados no siafe que não foram gravados no banco
         self._worker = None              # thread da contabilização em andamento
+        self._fechando = False           # vira True quando o programa está encerrando
 
         self.graph = None                # GraphAPI; definido em __main__ após configurar_log
         self.dev_emails = []             # destinatários do e-mail de erro
@@ -145,6 +146,41 @@ class DPPApp(BaseApp):
                 self.siafe.fechar_driver()
         except: pass
 
+    def fechar(self):
+        """Clique no "X": com lote em andamento, interrompe e espera o envio em curso ser gravado antes de sair"""
+        if self._fechando:
+            return
+        if self._worker and self._worker.is_alive():
+            if not self.messagebox_question(
+                "Contabilização em andamento",
+                "Há uma contabilização em andamento. Deseja interromper e fechar o programa?\n"
+                "O programa fecha assim que o documento em envio for concluído.",
+            ):
+                return
+            self._fechando = True
+            self.retorno_automatico = False
+            self.limpar_recursos()
+            logger.info("Aguardando o envio em curso terminar para fechar o programa.")
+            self._aguardar_worker_e_sair(time.monotonic() + 120)
+        else:
+            self._fechando = True
+            self._sair()
+
+    def _aguardar_worker_e_sair(self, limite):
+        if self._worker.is_alive() and time.monotonic() < limite:
+            self.after(500, lambda: self._aguardar_worker_e_sair(limite))
+            return
+        if self._worker.is_alive():
+            logger.error("Programa fechado com a contabilização ainda em andamento; conferir no SIAFE o último documento enviado.")
+        elif self._falhas_gravacao:
+            _, titulo, mensagem, _ = self._resumo_execucao(None, False, "")
+            self.messagebox_error(titulo, mensagem)
+        self._sair()
+
+    def _sair(self):
+        self._enviar_resumo_erros()  # resumo dos erros acumulados na sessão (se houver)
+        self.safe_exit(self.limpar_recursos)
+
     # =========================================================================
     # TELA DE CONFIGURAÇÃO (MENU PRINCIPAL)
     # =========================================================================
@@ -208,6 +244,9 @@ class DPPApp(BaseApp):
         subprocess.run(["python", self.ExtratoPath])
 
     def iniciar_execucao(self):
+        if self._fechando:
+            return
+
         # um lote cancelado só para depois do envio em curso; até lá não pode começar outro
         if self._worker and self._worker.is_alive():
             self.messagebox_info("Aguarde", "A contabilização anterior ainda está concluindo o envio em curso. Tente novamente em alguns segundos.")
@@ -334,7 +373,7 @@ class DPPApp(BaseApp):
             )
 
             resumo = self._resumo_execucao(df, sucesso, tipo_doc)
-            if resumo:
+            if resumo and not self._fechando:
                 self.finalize_progress(*resumo)
 
         except (NoSuchElementException, SessionNotCreatedException, InvalidSessionIdException):
@@ -348,7 +387,8 @@ class DPPApp(BaseApp):
             self.messagebox_error("Erro", "Ocorreu um erro inesperado.")
 
         finally:
-            self.after(0, self.mostrar_pendentes_popup("Programa DPP", [1, 2]))
+            if not self._fechando:
+                self.after(0, self.mostrar_pendentes_popup("Programa DPP", [1, 2]))
             if not self.stop_event:
                 logger.info("Fechando navegador.")
             try:
@@ -392,11 +432,6 @@ if __name__ == "__main__":
     except Exception:
         logger.warning("Notificação de erros desativada (config.json ausente ou inválido)", exc_info=True)
 
-    def ao_fechar():
-        # ao fechar a janela: envia o resumo e só então encerra liberando os recursos
-        app._enviar_resumo_erros()  # resumo dos erros acumulados na sessão (se houver)
-        app.safe_exit(app.limpar_recursos)
-
     # liga o clique no "X" da janela à rotina de fechamento e inicia o loop da interface
-    app.protocol("WM_DELETE_WINDOW", ao_fechar)
+    app.protocol("WM_DELETE_WINDOW", app.fechar)
     app.mainloop()
