@@ -63,6 +63,7 @@ class DPPApp(BaseApp):
         self.opcao_selecionada = None    # tipo de contabilização escolhido no combo
         self.retorno_automatico = True   # se True, volta sozinho pra tela anterior ao terminar
         self._falhas_gravacao = []       # (id, num_documento) gerados no siafe que não foram gravados no banco
+        self._worker = None              # thread da contabilização em andamento
 
         self.graph = None                # GraphAPI; definido em __main__ após configurar_log
         self.dev_emails = []             # destinatários do e-mail de erro
@@ -127,6 +128,8 @@ class DPPApp(BaseApp):
     def cancelar_e_voltar(self):
         """Cancela a execução e retorna ao menu de configuração"""
         self.stop_event = True
+        self.siafe.cancelar = True       # para o lote por api, que não tem navegador pra fechar
+        self.retorno_automatico = False  # a volta ao menu já é feita aqui
         try:
             if self.siafe.driver:
                 self.siafe.fechar_driver()
@@ -136,6 +139,7 @@ class DPPApp(BaseApp):
     def limpar_recursos(self):
         """Hook para encerramento limpo da aplicação (botão fechar)"""
         self.stop_event = True
+        self.siafe.cancelar = True
         try:
             if hasattr(self, 'siafe') and self.siafe.driver:
                 self.siafe.fechar_driver()
@@ -204,11 +208,18 @@ class DPPApp(BaseApp):
         subprocess.run(["python", self.ExtratoPath])
 
     def iniciar_execucao(self):
+        # um lote cancelado só para depois do envio em curso; até lá não pode começar outro
+        if self._worker and self._worker.is_alive():
+            self.messagebox_info("Aguarde", "A contabilização anterior ainda está concluindo o envio em curso. Tente novamente em alguns segundos.")
+            return
+
         self.show_execution_frame(on_cancel=self.cancelar_e_voltar)
         self.stop_event = False
+        self.retorno_automatico = True
         self.siafe.cancelar = False
         self._falhas_gravacao = []
-        threading.Thread(target=self.execucao, daemon=True).start()
+        self._worker = threading.Thread(target=self.execucao, daemon=True)
+        self._worker.start()
 
     # =========================================================================
     # BACKEND (CONTABILIZAÇÃO)
