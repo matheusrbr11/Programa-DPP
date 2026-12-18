@@ -1,5 +1,6 @@
 from selenium.common.exceptions import NoSuchElementException, SessionNotCreatedException, InvalidSessionIdException
 import customtkinter as ctk
+from contextlib import closing
 from pathlib import Path
 import pandas as pd
 import subprocess
@@ -9,6 +10,7 @@ import logging
 import sqlite3
 import copy
 import json
+import time
 import os
 
 from eop_ui import AppConfig, BaseApp
@@ -60,6 +62,7 @@ class DPPApp(BaseApp):
         self.stop_event = False          # vira True quando o usuário cancela a rotina
         self.opcao_selecionada = None    # tipo de contabilização escolhido no combo
         self.retorno_automatico = True   # se True, volta sozinho pra tela anterior ao terminar
+        self._falhas_gravacao = []       # (id, num_documento) gerados no siafe que não foram gravados no banco
 
         self.graph = None                # GraphAPI; definido em __main__ após configurar_log
         self.dev_emails = []             # destinatários do e-mail de erro
@@ -203,6 +206,8 @@ class DPPApp(BaseApp):
     def iniciar_execucao(self):
         self.show_execution_frame(on_cancel=self.cancelar_e_voltar)
         self.stop_event = False
+        self.siafe.cancelar = False
+        self._falhas_gravacao = []
         threading.Thread(target=self.execucao, daemon=True).start()
 
     # =========================================================================
@@ -210,19 +215,41 @@ class DPPApp(BaseApp):
     # =========================================================================
     def atualizar_banco(self, id, num_documento, tempo_contab=None):
         """Callback acionado por Siafe a cada documento finalizado"""
-        try:
-            with sqlite3.connect(self.DBPath) as con:
-                cursor = con.cursor()
-                query = '''UPDATE contabilizacoes SET num_documento = ?, usuario_contab = ?, data_hora_contab = ?, tempo_contab = ? WHERE id = ?'''
-                cursor.execute(query, (num_documento, os.getlogin(), str(pd.Timestamp.now()), tempo_contab, id))
-                con.commit()
+        query = '''UPDATE contabilizacoes SET num_documento = ?, usuario_contab = ?, data_hora_contab = ?, tempo_contab = ? WHERE id = ?'''
+        for tentativa in range(1, 4):
+            try:
+                with closing(sqlite3.connect(self.DBPath, timeout=30)) as con, con:
+                    con.execute(query, (num_documento, os.getlogin(), str(pd.Timestamp.now()), tempo_contab, id))
+                break
+            except Exception:
+                if tentativa == 3:
+                    # o documento já existe no siafe: para o lote, porque o registro segue pendente no banco
+                    logger.error(f"{num_documento} gerado no SIAFE, mas não gravado no banco (ID {id}). Gravar manualmente.", exc_info=True)
+                    self._falhas_gravacao.append((id, num_documento))
+                    self.siafe.cancelar = True
+                    return
+                time.sleep(2 * tentativa)
 
-            self.registros_processados += 1
-            valor_barra = self.registros_processados / self.total_registros
-            self.update_progress(valor_barra)
+        self.registros_processados += 1
+        valor_barra = self.registros_processados / self.total_registros
 
-        except Exception:
-            logger.error(f"Erro ao atualizar banco ID {id}.", exc_info=True)
+        self.update_progress(valor_barra)
+
+    def _resumo_execucao(self, sucesso, tipo_doc):
+        """Monta a mensagem final (rótulo, título, mensagem, tipo); None se o lote não chegou ao fim"""
+        if self._falhas_gravacao:
+            docs = ", ".join(f"{num} (ID {id_})" for id_, num in self._falhas_gravacao)
+            return ("Interrompido: falha ao gravar no banco", "Erro",
+                    "Não foi possível gravar no banco de dados e a contabilização foi interrompida.\n"
+                    f"Documento(s) gerado(s) no SIAFE e não gravado(s): {docs}\n"
+                    "Grave o número no banco antes de contabilizar de novo: o lançamento segue pendente e seria duplicado.",
+                    "error")
+
+        if not sucesso:
+            return None
+
+        logger.info(">>> Processo concluído com Sucesso! <<<")
+        return "Processado... (100%)", "Sucesso", f"{tipo_doc} contabilizadas com sucesso!", "info"
 
     def execucao(self):
         """Lógica central de automação executada em uma Thread separada."""
@@ -281,9 +308,9 @@ class DPPApp(BaseApp):
                 callback_sucesso=self.atualizar_banco
             )
 
-            if sucesso:
-                logger.info(">>> Processo concluído com Sucesso! <<<")
-                self.finalize_progress("Processado... (100%)", "Sucesso", f"{tipo_doc} contabilizadas com sucesso!", "info")
+            resumo = self._resumo_execucao(sucesso, tipo_doc)
+            if resumo:
+                self.finalize_progress(*resumo)
 
         except (NoSuchElementException, SessionNotCreatedException, InvalidSessionIdException):
             if self.stop_event: return
